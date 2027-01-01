@@ -72,6 +72,12 @@ async function discoverChromePort() {
   }
   // mismatch：有显式偏好但未检测到 —— 硬错，绝不降级
   if (result.kind === 'mismatch') {
+    if (result.source === 'endpoint') {
+      throw new Error(
+        `专用 CDP 端点 "${result.configuredEndpoint}" 未就绪；` +
+        '请检查 codex-cdp-browser.service 是否正在监听 127.0.0.1:9222。'
+      );
+    }
     const expected = result.override || result.configured;
     const src = result.source === 'override' ? '本次指定' : '默认偏好';
     throw new Error(
@@ -99,9 +105,17 @@ async function discoverChromePort() {
   return null;
 }
 
-function getWebSocketUrl(port, wsPath) {
-  if (wsPath) return `ws://127.0.0.1:${port}${wsPath}`;
-  return `ws://127.0.0.1:${port}/devtools/browser`;
+async function getWebSocketUrl(port) {
+  const response = await fetch(`http://127.0.0.1:${port}/json/version`, {
+    signal: AbortSignal.timeout(3000),
+  });
+  if (!response.ok) throw new Error(`CDP 元数据请求失败: HTTP ${response.status}`);
+  const metadata = await response.json();
+  const wsUrl = new URL(metadata.webSocketDebuggerUrl);
+  if (wsUrl.protocol !== 'ws:' || !['127.0.0.1', 'localhost', '::1', '[::1]'].includes(wsUrl.hostname)) {
+    throw new Error('CDP 返回了非回环 WebSocket 地址');
+  }
+  return wsUrl.toString();
 }
 
 // --- WebSocket 连接管理 ---
@@ -127,7 +141,7 @@ async function connect() {
     chromeWsPath = discovered.wsPath;
   }
 
-  const wsUrl = getWebSocketUrl(chromePort, chromeWsPath);
+  const wsUrl = await getWebSocketUrl(chromePort);
   if (!wsUrl) throw new Error('无法获取 Chrome WebSocket URL');
 
   return connectingPromise = new Promise((resolve, reject) => {

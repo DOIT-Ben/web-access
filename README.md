@@ -103,11 +103,14 @@ claude plugin marketplace add https://github.com/eze-is/web-access
 claude plugin install web-access@web-access --scope user
 ```
 
-**方式四：手动**
+**方式四：手动安装到 Agent 唯一库，供 Codex 等运行时消费**
 
 ```bash
-git clone https://github.com/eze-is/web-access ~/.claude/skills/web-access
+export AGENT_SKILLS_ROOT="${AGENT_SKILLS_ROOT:-/mnt/e/desktop/AI/04_Skills/master}"
+git clone https://github.com/eze-is/web-access "$AGENT_SKILLS_ROOT/web-access"
 ```
+
+本机已有该 Skill 时直接使用唯一库，不重复克隆到应用目录；应用插件由应用管理。WSL 中将 `AGENT_SKILLS_ROOT` 显式设为 `/mnt/e/desktop/AI/04_Skills/master`。
 
 ## 前置配置（CDP 模式）
 
@@ -120,7 +123,12 @@ CDP 模式需要 **Node.js 22+** 和浏览器（Chrome / Edge）开启远程调�
 
 ### 浏览器偏好（config.env）
 
-skill 长期偏好保存在 `${CLAUDE_SKILL_DIR}/config.env`（首次运行自动从 `config.env.template` 创建，gitignored）：
+在 Codex 中先解析 Skill 路径；长期偏好保存在 `${WEB_ACCESS_SKILL_DIR}/config.env`（首次运行自动从 `config.env.template` 创建，gitignored）：
+
+```bash
+export AGENT_SKILLS_ROOT="${AGENT_SKILLS_ROOT:-/mnt/e/desktop/AI/04_Skills/master}"
+export WEB_ACCESS_SKILL_DIR="$AGENT_SKILLS_ROOT/web-access"
+```
 
 ```bash
 # 留空 = 每次启动都询问偏好；设值 = 固定使用该浏览器
@@ -132,21 +140,20 @@ WEB_ACCESS_BROWSER=edge
 **临时用别的浏览器**（不修改 config.env）：
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser chrome
+node "${WEB_ACCESS_SKILL_DIR}/scripts/check-deps.mjs" --browser chrome
 ```
 
 **切换浏览器**（proxy 已连接旧的）：
 
 ```bash
-pkill -f cdp-proxy.mjs && node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs"
+pkill -f cdp-proxy.mjs && node "${WEB_ACCESS_SKILL_DIR}/scripts/check-deps.mjs"
 ```
 
 环境检查（Agent 运行时会自动完成前置检查，无需手动执行）：
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs"
-# $CLAUDE_SKILL_DIR 是 skill 加载时自动设置的环境变量
-# 手动运行请替换为实际路径，如 ~/.claude/skills/web-access
+node "${WEB_ACCESS_SKILL_DIR}/scripts/check-deps.mjs"
+# $WEB_ACCESS_SKILL_DIR 是当前 Codex 安装的 Skill 路径
 ```
 
 ## CDP Proxy API
@@ -155,7 +162,7 @@ Proxy 通过 WebSocket 直连浏览器（兼容 `chrome://inspect` / `edge://ins
 
 ```bash
 # 启动（Agent 会自动管理 Proxy 生命周期，无需手动启动）
-node "${CLAUDE_SKILL_DIR}/scripts/cdp-proxy.mjs" &
+node "${WEB_ACCESS_SKILL_DIR}/scripts/cdp-proxy.mjs" &
 
 # 页面操作
 curl -s -X POST --data-raw 'https://example.com' http://localhost:3456/new  # 新建 tab（v2.5.3 起 URL 走 POST body）

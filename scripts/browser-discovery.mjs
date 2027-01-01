@@ -17,6 +17,12 @@ import { fileURLToPath } from 'node:url';
 
 const SKILL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG_PATH = path.join(SKILL_ROOT, 'config.env');
+const DEDICATED_CDP_ID = 'dedicated-cdp';
+const DEDICATED_CDP_LABEL = 'Dedicated Chrome CDP';
+
+function isLoopbackHost(hostname) {
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1' || hostname === '[::1]';
+}
 
 // 已知支持 chrome://inspect#remote-debugging toggle 的浏览器
 // 加新浏览器：只改这里
@@ -78,6 +84,30 @@ function readConfig() {
   return cfg;
 }
 
+async function inspectDedicatedCdp(rawUrl) {
+  try {
+    const endpoint = new URL(rawUrl);
+    if (endpoint.protocol !== 'http:' || !isLoopbackHost(endpoint.hostname)) return null;
+    const response = await fetch(new URL('/json/version', endpoint.origin), {
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!response.ok) return null;
+    const metadata = await response.json();
+    const wsUrl = new URL(metadata.webSocketDebuggerUrl);
+    if (wsUrl.protocol !== 'ws:' || !isLoopbackHost(wsUrl.hostname)) return null;
+    const port = Number(wsUrl.port || endpoint.port || 80);
+    if (!(port > 0 && port < 65536)) return null;
+    return {
+      id: DEDICATED_CDP_ID,
+      label: DEDICATED_CDP_LABEL,
+      port,
+      wsPath: `${wsUrl.pathname}${wsUrl.search}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
 // 返回所有开了 toggle 且端口活的浏览器
 async function detectAll() {
   const result = [];
@@ -103,28 +133,37 @@ async function detectAll() {
 //   mismatch  = override/配偏好设了但未检测到对应 toggle，硬错
 //   empty     = 0 浏览器开 toggle 且未设偏好/override
 export async function selectBrowser(override = null) {
+  const config = readConfig();
+  const configured = config.WEB_ACCESS_BROWSER || null;
+  const configuredEndpoint = config.WEB_ACCESS_CDP_URL || null;
   const detected = await detectAll();
-  const configured = readConfig().WEB_ACCESS_BROWSER || null;
 
   // 1. 命令行 override（最高优先，单次有效）
   if (override) {
     const match = detected.find(b => b.id === override);
-    if (match) return { kind: 'ok', browser: match, source: 'override', detected, configured, override };
-    return { kind: 'mismatch', source: 'override', detected, configured, override };
+    if (match) return { kind: 'ok', browser: match, source: 'override', detected, configured, configuredEndpoint, override };
+    return { kind: 'mismatch', source: 'override', detected, configured, configuredEndpoint, override };
+  }
+
+  // 专用服务只允许连接回环地址，并以实时 CDP 元数据避免陈旧 profile 文件。
+  if (configuredEndpoint) {
+    const dedicated = await inspectDedicatedCdp(configuredEndpoint);
+    if (dedicated) return { kind: 'ok', browser: dedicated, source: 'endpoint', detected, configured, configuredEndpoint };
+    return { kind: 'mismatch', source: 'endpoint', detected, configured, configuredEndpoint };
   }
 
   // 2. config.env preference（持久）
   if (configured) {
     const match = detected.find(b => b.id === configured);
-    if (match) return { kind: 'ok', browser: match, source: 'preference', detected, configured };
-    return { kind: 'mismatch', source: 'preference', detected, configured };
+    if (match) return { kind: 'ok', browser: match, source: 'preference', detected, configured, configuredEndpoint };
+    return { kind: 'mismatch', source: 'preference', detected, configured, configuredEndpoint };
   }
 
   // 3. 无偏好 —— 一律询问用户（哪怕 detected 只有一个）
   if (detected.length === 0) {
-    return { kind: 'empty', detected, configured };
+    return { kind: 'empty', detected, configured, configuredEndpoint };
   }
-  return { kind: 'ambiguous', detected, configured };
+  return { kind: 'ambiguous', detected, configured, configuredEndpoint };
 }
 
 // 兜底：扫描常用固定端口
